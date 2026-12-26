@@ -102,7 +102,7 @@ devices fail closed with `-30`, and a known device on an unmapped build fails wi
 | **OS** | iOS 27.0 build `24A437` **only** (H11 profile requires `kern.osversion == "24A437"`) |
 | **ANE kext** | `com.apple.driver.AppleH11ANEInterface` |
 | **Status** | **Static-analysis only; not yet executed on A15 hardware.** Function shapes, frame sizes and struct offsets match the H16 kext (79–94% byte match on matched functions; several helpers are instruction-identical), but runtime behavior on A15 is unverified. |
-| **Constants** | Target A `0xfffffff008993128`, Target B `0xfffffff007446227`, `g_ANEDriver` `0xfffffff00ae22c00`, `kernel_pmap` `0xfffffff00ad4cb90`, `gRegistryRoot` `0xfffffff00adb71e8`, `kernproc` `0xfffffff007c63108`, `allproc` `0xfffffff00ad74580`, sel0 LRs `0x89940ac` / `0x8a4b830` / `0x89a2fb0` / `0x89ca920` |
+| **Constants** | Target A `0xfffffff008993128`, Target B `0xfffffff007446227`, `g_ANEDriver` `0xfffffff00ae22c00`, `kernel_pmap` `0xfffffff00ad4cb90`, `gRegistryRoot` `0xfffffff00adb71e8`, `kernproc` `0xfffffff007c63108`, `allproc` `0xfffffff00ad74580`, `rootvnode` `0xfffffff00ad75050`, sel0 LRs `0x89940ac` / `0x8a4b830` / `0x89a2fb0` / `0x89ca920` |
 | **ANE model admission** | iPhone14,3 `ane-type=0x70` selects H14 (`cpu_subtype=5`) in `AppleH11ANEInterface`; the bundled `f2leak_tpl.hwx` / `leak23.hwx` are `-t h17` (subtype 9), which `validateCpuSubtype` rejects. `libkrw.m` now retargets the HWX header subtype 9→5 and loads H14 models through the ANECompilerService compiler-clone transport (target `h14`, `h14g` MLIR envelope, retargeted carrier as sibling `.hwx`), with the direct precompiled load as fallback. |
 | **Caveat** | Retargeted carriers and the clone transport have **not yet been exercised on A15 hardware**; the clone path follows Terminus's H14/H12 technique but uses lara's own H17-derived carriers. A wrong constant can panic the device. `krw.log` now records both clone and direct `NSError` chains when admission fails. |
 
@@ -449,7 +449,7 @@ The full reference is in [docs/LIBKRW_API.md](docs/LIBKRW_API.md). In short:
 | `kwrite64(addr, val)` | arbitrary 64-bit kernel write via the 23-op `leak23.hwx` model (saved `x20 = T`, `x21 = V`) |
 | `kwrite32/16/8` | software RMW: `kread64` aligned word, splice, `kwrite64` |
 | `kwrite_buf(addr, buf, len)` | aligned 8-byte writes composed to cover unaligned ranges |
-| `kslide()` / `kbase()` / `ksym(name)` | pinned slide, `0xfffffff007004000 + slide`, per-profile symbol table (`g_ANEDriver`, `allproc`, `kernproc`, `kernel_pmap`, `targetA/B`, sel0 LRs, vtables, ...) |
+| `kslide()` / `kbase()` / `ksym(name)` | pinned slide, `0xfffffff007004000 + slide`, per-profile symbol table (`g_ANEDriver`, `allproc`, `kernproc`, `rootvnode`, `kernel_pmap`, `targetA/B`, sel0 LRs, vtables, ...) |
 | `krw_is_kptr(v)` / `krw_is_mapped(va)` | canonical kernel pointer check / conservative validity check |
 | `krw_va_to_pa` | disabled (returns -1) |
 | `krw_set_verbose(v)` / `krw_set_auto_unload(v)` / `krw_load_count()` | diagnostics and model unload control |
@@ -600,6 +600,12 @@ vfs_overwritefile=0 content=BBBBBBBBBBBBBBBB
 (Custom/Font/Card/MobileGestalt/SpringBoard files, OTA/ScreenTime plists) use this path.
 
 ### File Manager and the 27.0 namecache
+
+`vfs_init()` resolves the root vnode from the per-profile `ksym("rootvnode")` global
+(H16 `0xfffffff00b79cd50`, H11 `0xfffffff00ad75050`), dereferencing it with the slide and
+stripping PAC. This path needs no imported kernelcache; the XPF `lara.rootvnodeoff` value is
+used only as a fallback, and the old launchd parent chain (`procbypid(1)` over `allproc`) is
+the last resort.
 
 The File Manager lists directories by walking the vnode namecache (derived from
 `cache_enter` `0xfffffff00ad9e29c`, confirmed on device):

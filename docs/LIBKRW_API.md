@@ -123,12 +123,16 @@ small and loops bounded.
 * `uint64_t kslide(void)` — pinned slide.
 * `uint64_t kbase(void)` — `0xfffffff007004000 + slide`.
 * `uint64_t ksym(const char *name)` — per-profile symbol table (`kernel_base`,
-  `g_ANEDriver`, `gRegistryRoot`, `kernel_pmap`, `kernproc`, `allproc`, `targetB`,
-  `targetA`, `AppleSmartIO_vtable`, `AppleSmartIOControl_vtable`, `IODARTMapper_vtable`,
-  `AppleT8110DART_vtable`, `sel0_lr_0..3`), returned with the slide added. Returns `0`
-  before profile selection. The lara helpers (`utils.m` kernproc/allproc, `rctest.m`
-  allproc, `darksword.m` `ds_smartio_probe` vtable checks) all go through `ksym()` and no
-  longer carry H16 fallback constants.
+  `g_ANEDriver`, `gRegistryRoot`, `kernel_pmap`, `kernproc`, `allproc`, `rootvnode`,
+  `targetB`, `targetA`, `AppleSmartIO_vtable`, `AppleSmartIOControl_vtable`,
+  `IODARTMapper_vtable`, `AppleT8110DART_vtable`, `sel0_lr_0..3`), returned with the slide
+  added. Returns `0` before profile selection. The lara helpers (`utils.m`
+  kernproc/allproc, `rctest.m` allproc, `darksword.m` `ds_smartio_probe` vtable checks,
+  `pe/vfs.m` `getrootvnode` rootvnode) all go through `ksym()` and no longer carry H16
+  fallback constants. `getrootvnode()` dereferences `ksym("rootvnode")`, PAC-strips the
+  vnode pointer, and falls back to the XPF `lara.rootvnodeoff` offset and then the launchd
+  parent chain, so VFS init does not block on an `allproc` walk when no kernelcache was
+  imported.
 * `int krw_is_kptr(uint64_t v)` — canonical kernel pointer check.
 * `int krw_is_mapped(uint64_t va)` — conservative non-dereferencing validity check.
 * `int krw_va_to_pa(uint64_t va, uint64_t *pa)` — **disabled** (returns `-1`); the kernel
@@ -196,7 +200,8 @@ it calls the `libkrw` API directly.
 * **ANE cap**: raising `D+0x7c` to `0x7fffffff` is required for >128 model loads per boot;
   the fork does this once per init and verifies the readback.
 * **iPhone14,3 / H11 profile is static-analysis-only**: every address in the H11 column
-  above, the sel0 leak LRs (`0x89940ac`, `0x8a4b830`, `0x89a2fb0`, `0x89ca920`) and the
+  above, `rootvnode` (`0xfffffff00ad75050`), the sel0 leak LRs (`0x89940ac`, `0x8a4b830`,
+  `0x89a2fb0`, `0x89ca920`) and the
   H11 vtable candidates (`AppleSmartIO` `0xfffffff007f06490`, `AppleSmartIOControl`
   `0xfffffff007f075c0`, `IODARTMapper` `0xfffffff007fcfce0`, `AppleT8110DART`
   `0xfffffff007f1b380`) were derived by matching the 24A437 `iPhone14,3` kernelcache's
