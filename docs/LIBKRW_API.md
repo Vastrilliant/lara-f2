@@ -59,7 +59,7 @@ Returns `0` on success, or a negative stage code:
 |---:|---|
 | `-30` | unsupported device (`hw.machine` has no profile) |
 | `-31` | unsupported build for a known device (e.g. `iPhone14,3` not on `24A437`) |
-| `-33` | benign ANE model load rejected and `com.apple.private.ane.bonded.allow` is missing from the process (entitlements stripped by signing/install; see diagnostics in `Documents/krw.log`) |
+| `-33` | (reserved, not currently returned) benign ANE model load was rejected and the bonded-ANE entitlement was not visible to the self-check; see diagnostics in `Documents/krw.log` |
 | `-6` | templates failed to load |
 | `-7` | slide pin failed (probabilistic; retry) |
 | `-8` / `-9` / `-10` | calB load failed / Target A load failed / Target A mismatch |
