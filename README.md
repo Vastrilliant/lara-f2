@@ -101,9 +101,10 @@ devices fail closed with `-30`, and a known device on an unmapped build fails wi
 | **Device** | iPhone 14 Pro Max (`iPhone14,3`, arm64e, T8110) |
 | **OS** | iOS 27.0 build `24A437` **only** (H11 profile requires `kern.osversion == "24A437"`) |
 | **ANE kext** | `com.apple.driver.AppleH11ANEInterface` |
-| **Status** | **Static-analysis only; not yet executed on A15 hardware.** Function shapes, frame sizes and struct offsets match the H16 kext (79–94% byte match on matched functions; several helpers are instruction-identical), but `.hwx` template acceptance and runtime behavior are unverified. |
+| **Status** | **Static-analysis only; not yet executed on A15 hardware.** Function shapes, frame sizes and struct offsets match the H16 kext (79–94% byte match on matched functions; several helpers are instruction-identical), but runtime behavior on A15 is unverified. |
 | **Constants** | Target A `0xfffffff008993128`, Target B `0xfffffff007446227`, `g_ANEDriver` `0xfffffff00ae22c00`, `kernel_pmap` `0xfffffff00ad4cb90`, `gRegistryRoot` `0xfffffff00adb71e8`, `kernproc` `0xfffffff007c63108`, `allproc` `0xfffffff00ad74580`, sel0 LRs `0x89940ac` / `0x8a4b830` / `0x89a2fb0` / `0x89ca920` |
-| **Caveat** | The bundled `f2leak_tpl.hwx` / `leak23.hwx` templates are H16-built (`-t h17`); their acceptance by A15 ANE firmware is unverified. A wrong constant can panic the device. |
+| **ANE model admission** | iPhone14,3 `ane-type=0x70` selects H14 (`cpu_subtype=5`) in `AppleH11ANEInterface`; the bundled `f2leak_tpl.hwx` / `leak23.hwx` are `-t h17` (subtype 9), which `validateCpuSubtype` rejects. `libkrw.m` now retargets the HWX header subtype 9→5 and loads H14 models through the ANECompilerService compiler-clone transport (target `h14`, `h14g` MLIR envelope, retargeted carrier as sibling `.hwx`), with the direct precompiled load as fallback. |
+| **Caveat** | Retargeted carriers and the clone transport have **not yet been exercised on A15 hardware**; the clone path follows Terminus's H14/H12 technique but uses lara's own H17-derived carriers. A wrong constant can panic the device. `krw.log` now records both clone and direct `NSError` chains when admission fails. |
 
 `isunsupported.swift` rejects any iOS 27 build other than `27.0.0`, any machine other than
 `iPhone17,5` (any 27.0.0 build, original profile) or `iPhone14,3` (exact build `24A437`), and
@@ -229,6 +230,18 @@ Device receipt (F2-0b): `loadModel ok=1`, `programHandle=0x14153`, `queueDepth=3
 also what later gates the `sel0` oracle. Our 294,912-byte templates (`f2leak_tpl.hwx` 21-op,
 `leak23.hwx` 23-op) are patched in memory and written to a fresh app-container file for
 every load; `aned` re-patches and DataVaults each one.
+
+On **H14 (`iPhone14,3`)**, `AppleH11ANEInterface` validates the HWX Mach-O `cpu_subtype`
+(offset 8) against the profile selected by `ane-type=0x70` before parsing `__RUNTIME`. The
+bundled H17 templates therefore had to be retargeted: `krw_load_templates()` checks the
+`0xbeefface`/`0x80` header and rewrites `cpu_subtype` 9→5. Admission under H14 is then
+attempted through the ANECompilerService clone transport (`h14` target,
+`compiler_options.plist`, the `h14g` MLIR envelope, and the retargeted carrier copied by the
+compiler into its trusted clone directory), loaded with stats mask 2 and hydrated through
+`_ANEDeviceController`/`_ANEProgramForEvaluation`/`_ANEProgramIOSurfacesMapper`. If clone
+admission fails, `libkrw.m` falls back to the direct `_ANEDaemonConnection` precompiled load
+using the correct 9-argument reply ABI and logs both failure chains. This fix is implemented
+but awaits on-device validation on 24A437.
 
 ### F2-B: writing saved registers on the stack
 
@@ -367,12 +380,19 @@ stale `krw_*`/`leak_*` files) and a 1.5 s backoff; reboot if the ANE state stays
 is independent of lara's original DarkSword path:
 
 * **Transport**: `dlopen` `AppleNeuralEngine`, resolve `_ANEModel`/`_ANESandboxingHelper`/
-  `_ANEDaemonConnection`, retain `daemonConnection` (fallback `userDaemonConnection`), and
-  open **one persistent type-1 `ANEDriver` connection** — not `_ANEClient sharedConnection`.
-* **Models**: templates are bundled resources, patched in memory per load, written as fresh
-  294,912-byte files under `Documents/krw_tmp/krw_<seq>_<pid>.hwx`, loaded with
-  `kANEFModelType = kANEFModelPreCompiled`, `kANEFInMemoryModelIsCached = @NO`,
-  `kANEFPerformanceStatsMask = @1`, QoS 21, then unlinked.
+  `_ANEDaemonConnection`/`_ANEClient`, retain `daemonConnection` (fallback
+  `userDaemonConnection`) and `_ANEClient sharedConnection` (compiler-clone loads on H14 and
+  client unloads on both profiles), and open **one persistent type-1 `ANEDriver` connection**.
+* **Models**: templates are bundled resources, validated and header-subtype-retargeted per
+  profile (H16: 9, H14: 5), patched in memory per load, written as fresh 294,912-byte files
+  under `Documents/krw_tmp/krw_<seq>_<pid>.hwx`, then unlinked after load. H16 loads them
+  directly with `kANEFModelType = kANEFModelPreCompiled`,
+  `kANEFInMemoryModelIsCached = @NO`, `kANEFPerformanceStatsMask = @1`, QoS `0x15`. H14
+  prefers the `ANECompilerService` clone transport (target `h14`, `h14g` MLIR envelope,
+  carrier copied into the trusted clone directory, stats mask `@2`) and falls back to the
+  direct precompiled load. Model unload goes through
+  `_ANEClient unloadModel:options:qos:error:` with the daemon `withReply:` variant as a
+  fallback.
 * **ANE model-count cap**: `ANE_DoProgramCreate` compares `*(u64*)(P+0x780)` against
   `*(u32*)(D+0x7c)` with `D = kread64(P+0x90)`, default max `0x80`. `krw_fix_ane_cap()`
   raises `D+0x7c` to **`0x7fffffff`** (read back verified; fallback resets `P+0x780 = 0`
