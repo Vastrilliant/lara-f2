@@ -19,6 +19,18 @@ func devicemachine() -> String {
     }
 }
 
+func osbuild() -> String {
+    var size = 0
+    if sysctlbyname("kern.osversion", nil, &size, nil, 0) != 0 || size <= 0 {
+        return ""
+    }
+    var buf = [CChar](repeating: 0, count: size)
+    if sysctlbyname("kern.osversion", &buf, &size, nil, 0) != 0 {
+        return ""
+    }
+    return String(cString: buf)
+}
+
 func hasmie() -> Bool {
     let machine = devicemachine()
     
@@ -36,10 +48,19 @@ func isunsupported() -> Bool {
         return true
     }
     
-    // libkrw research port: iPhone17,5 on iOS 27.0 (24A435) only.
+    // libkrw research port: iOS 27.0.0 only.
+    //   iPhone17,5 (H16/T8140): original 27.0 profile (24A435)
+    //   iPhone14,3 (H11/T8110): 27.0 build 24A437 only (static-only profile)
     if v.majorVersion == 27 {
-        if devicemachine() != "iPhone17,5" { return true }
         if v.minorVersion != 0 || v.patchVersion != 0 { return true }
+        let machine = devicemachine()
+        if machine == "iPhone17,5" {
+            // Original profile: no build restriction beyond 27.0.0.
+        } else if machine == "iPhone14,3" {
+            if osbuild() != "24A437" { return true }
+        } else {
+            return true
+        }
     }
     
     if v.majorVersion > 27 {

@@ -1,7 +1,10 @@
 # libkrw backend API
 
 > **AI-generated security research.** Owner device + Apple's shipped firmware; coordinated
-> disclosure. Target: `iPhone17,5` / iOS 27.0 RC `24A435` only.
+> disclosure. Target profiles:
+> * `iPhone17,5` (H16/T8140) / iOS 27.0 `24A435` — original device-validated profile.
+> * `iPhone14,3` (H11/T8110) / iOS 27.0 `24A437` — **static-analysis-only port**, not yet
+>   validated on hardware (see section 6).
 
 `lara/kexploit/libkrw.m` is the self-contained F2 kernel R/W backend that this fork uses in
 place of lara's original DarkSword exploit. It is declared in
@@ -15,6 +18,11 @@ post-exploit feature (`pe/vfs.m`, `pe/sbx.m`, `pe/apfs.m`, `decrypt.m`, `TaskRop
 
 ### `int krw_init(void)`
 
+0. `krw_select_profile()`: read `hw.machine` + `kern.osversion` and select the profile
+   table in `libkrw.m`. Supported combinations are `iPhone17,5` (any 27.0 build, original
+   H16 profile) and `iPhone14,3` + build `24A437` (H11 profile). Returns `-30` for an
+   unknown device and `-31` for a known device on an unmapped build; nothing is loaded or
+   written in that case. Profile selection fills the symbol table and leak-LR set.
 1. Prepare `Documents/krw_tmp` (emitted models) and `Documents/krw_leak` (decmpfs leak
    files); remove stale `krw_*` / `leak_*` files.
 2. `krw_init_open()`: `dlopen` `AppleNeuralEngine`, resolve `_ANEModel`,
@@ -25,16 +33,22 @@ post-exploit feature (`pe/vfs.m`, `pe/sbx.m`, `pe/apfs.m`, `decrypt.m`, `TaskRop
 4. `krw_pin_slide()`: CVE-2026-132412 decmpfs leak + 512 sel0 threads per loop; scan for the
    four known sel0 return sites; require ≥12 hits, all 4 LRs, ≥2× second-best; then release
    the benign model.
-5. Calibrate `C` with Target B (`0xfffffff0074475b8 + slide`, expected
-   `0x2e6d6f63006d6172`); verify Target A (`0xfffffff008c1ba80 + slide`, expected
-   `0xa9ba6ffcd503237f`).
-6. `krw_find_task()`: `P = kread64(g_ANEDriver)` (`0xfffffff00b8b4380 + slide`); walk
+5. Calibrate `C` with Target B (per-profile address + slide, expected
+   `0x2e6d6f63006d6172`); verify Target A (per-profile address + slide, expected
+   `0xa9ba6ffcd503237f`). The two profiles use different addresses:
+
+   | Profile | Target B | Target A | `g_ANEDriver` | `kernel_pmap` |
+   |---|---|---|---|---|
+   | `iPhone17,5` / H16 | `0xfffffff0074475b8` | `0xfffffff008c1ba80` | `0xfffffff00b8b4380` | `0xfffffff00b774990` |
+   | `iPhone14,3` / H11 | `0xfffffff007446227` | `0xfffffff008993128` | `0xfffffff00ae22c00` | `0xfffffff00ad4cb90` |
+
+6. `krw_find_task()`: `P = kread64(g_ANEDriver)` (per-profile address + slide); walk
    `P+0x798` buckets (`P+0x7a0` count, `P+0x7c8` lock); bucket node → `cc = kread64(node+0x18)`;
    match `cc+0xe8` low32 == `getpid()`; `task = kread64(cc+0xe0)`; `proc = task − 0x768`.
 7. Verify `proc+0x60` pid and `task+0x6c8 & 1`; `proc+0x18 → proc_ro`; `proc_ro+0x00 ==
    proc`; `proc_ro+0x08 == task`; `proc_ro+0x30 → ucred`; `ucred+0x18 == geteuid()`;
    `ucred+0x1c == getuid()`; `task+0x28 → vm_map`; `vm_map+0x58 → pmap`;
-   `kernel_pmap` at `0xfffffff00b774990 + slide` with `tte`/`ttep` at `+0`/`+8`.
+   `kernel_pmap` (per-profile address + slide) with `tte`/`ttep` at `+0`/`+8`.
 8. `krw_fix_ane_cap()`: `D = kread64(P+0x90)`; if `*(u32*)(D+0x7c) == 0x80`, write
    `0x7fffffff` and read back (fallback: reset `P+0x780 = 0`, disable auto-unload).
 9. Mark ready, log `init ok slide=… C=… proc=… task=… proc_ro=… ucred=… pmap=…`.
@@ -43,6 +57,8 @@ Returns `0` on success, or a negative stage code:
 
 | Code | Stage |
 |---:|---|
+| `-30` | unsupported device (`hw.machine` has no profile) |
+| `-31` | unsupported build for a known device (e.g. `iPhone14,3` not on `24A437`) |
 | `-6` | templates failed to load |
 | `-7` | slide pin failed (probabilistic; retry) |
 | `-8` / `-9` / `-10` | calB load failed / Target A load failed / Target A mismatch |
@@ -104,10 +120,13 @@ small and loops bounded.
 
 * `uint64_t kslide(void)` — pinned slide.
 * `uint64_t kbase(void)` — `0xfffffff007004000 + slide`.
-* `uint64_t ksym(const char *name)` — small 24A435 symbol table (`kernel_base`,
+* `uint64_t ksym(const char *name)` — per-profile symbol table (`kernel_base`,
   `g_ANEDriver`, `gRegistryRoot`, `kernel_pmap`, `kernproc`, `allproc`, `targetB`,
   `targetA`, `AppleSmartIO_vtable`, `AppleSmartIOControl_vtable`, `IODARTMapper_vtable`,
-  `AppleT8110DART_vtable`, `sel0_lr_0..3`), returned with the slide added.
+  `AppleT8110DART_vtable`, `sel0_lr_0..3`), returned with the slide added. Returns `0`
+  before profile selection. The lara helpers (`utils.m` kernproc/allproc, `rctest.m`
+  allproc, `darksword.m` `ds_smartio_probe` vtable checks) all go through `ksym()` and no
+  longer carry H16 fallback constants.
 * `int krw_is_kptr(uint64_t v)` — canonical kernel pointer check.
 * `int krw_is_mapped(uint64_t va)` — conservative non-dereferencing validity check.
 * `int krw_va_to_pa(uint64_t va, uint64_t *pa)` — **disabled** (returns `-1`); the kernel
@@ -174,3 +193,22 @@ it calls the `libkrw` API directly.
   shows `proc+0x08` is `p_list.le_prev` (the `allproc` list head pointer).
 * **ANE cap**: raising `D+0x7c` to `0x7fffffff` is required for >128 model loads per boot;
   the fork does this once per init and verifies the readback.
+* **iPhone14,3 / H11 profile is static-analysis-only**: every address in the H11 column
+  above, the sel0 leak LRs (`0x89940ac`, `0x8a4b830`, `0x89a2fb0`, `0x89ca920`) and the
+  H11 vtable candidates (`AppleSmartIO` `0xfffffff007f06490`, `AppleSmartIOControl`
+  `0xfffffff007f075c0`, `IODARTMapper` `0xfffffff007fcfce0`, `AppleT8110DART`
+  `0xfffffff007f1b380`) were derived by matching the 24A437 `iPhone14,3` kernelcache's
+  `com.apple.driver.AppleH11ANEInterface` against the validated H16 kext. Function
+  structure, frame sizes, and stack/struct offsets match, but nothing has been executed on
+  A15 hardware. A wrong constant can panic the device; treat this profile as experimental.
+* **`.hwx` templates are H16-derived**: `f2leak_tpl.hwx` / `leak23.hwx` carry H16
+  program metadata (`-t h17`, `coremlc-version 1436.0.14.0.1`). The profile assumes the same
+  model patch offsets and F2 stack slots apply on H11 because the kernel-side ANE functions
+  are structurally identical, but ANE hardware/firmware acceptance of an H16-targeted
+  program on A15 is unverified.
+* **H11 vtable candidates**: the four H11 vtable addresses were located in separate kexts
+  (`AppleSmartIO`, `AppleSmartIOControl`, `IODARTMapper`, `AppleT8110DART`) by matching
+  the H16 symbol roles; the H16 vtable pointers are PAC/relative-signed in kext data and
+  are not directly present as plain pointers in `__TEXT_EXEC`, so the H11 candidates are
+  indirect matches rather than exact pointer comparisons. `ds_smartio_probe` will fail
+  closed (`match=0`) if they are wrong.

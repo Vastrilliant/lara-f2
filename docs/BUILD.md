@@ -1,7 +1,9 @@
 # Build, sign, install, and run
 
-> Target: `iPhone17,5` (iPhone 16e), iOS 27.0 RC `24A435` only. `isunsupported.swift`
-> rejects other iOS 27 builds and other machines.
+> Targets: `iPhone17,5` (iPhone 16e), iOS 27.0 `24A435` — device-validated; and
+> `iPhone14,3` (iPhone 14 Pro Max), iOS 27.0 build `24A437` — static-only H11 profile,
+> not yet validated on hardware. `isunsupported.swift` rejects other iOS 27 builds and
+> other machines.
 
 ## Requirements
 
@@ -9,7 +11,8 @@
   `IPHONEOS_DEPLOYMENT_TARGET = 16.0` and links `IOKit`).
 * A signing team and a bundle identifier you can provision (substitute your own; do not
   rely on the upstream `DEVELOPMENT_TEAM` value in the Xcode project).
-* An iPhone 16e on iOS 27.0 (24A435) with Developer Mode enabled, connected via
+* An iPhone 16e on iOS 27.0 (24A435), or an iPhone 14 Pro Max on iOS 27.0 build
+  `24A437` (experimental H11 profile), with Developer Mode enabled, connected via
   `xcrun devicectl`.
 * No kernelcache download is required: the F2 libkrw backend computes every per-boot value
   on device. The upstream kernelcache fetch/import UI is unused by this path.

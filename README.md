@@ -2,7 +2,8 @@
   <img src="lara.png" alt="lara" width="180">
   <h1>lara — ANE F2 fork</h1>
   <p><b>lara customization toolbox, ported to our ANE F2 plane-ID kernel R/W exploit.</b><br>
-  iPhone 16e (<code>iPhone17,5</code>) · iOS 27.0 RC <code>24A435</code> · libkrw F2 backend · data-only post-exploit SBX/VFS</p>
+  iPhone 16e (<code>iPhone17,5</code>) · iOS 27.0 RC <code>24A435</code> · libkrw F2 backend · data-only post-exploit SBX/VFS<br>
+  <small>iPhone 14 Pro Max (<code>iPhone14,3</code>) · iOS 27.0 <code>24A437</code> · static-only H11 profile (not yet validated on hardware)</small></p>
   <p>
     <a href="#exploitation">Exploitation</a> •
     <a href="#post-exploit-sbxvfs">Post-exploit SBX/VFS</a> •
@@ -28,6 +29,13 @@ toolbox that originally used the DarkSword kernel exploit. **This fork replaces 
 path entirely** with our device-proven **ANE F2 plane-ID** kernel R/W chain on the iPhone 16e
 (`iPhone17,5`) / iOS 27.0 RC (`24A435`), exposed through our **libkrw** backend
 (`lara/kexploit/libkrw.m` + `f2leak_tpl.hwx` / `leak23.hwx`).
+
+This fork also carries a **static-analysis-only** profile for the iPhone 14 Pro Max
+(`iPhone14,3`, A15/T8110, `com.apple.driver.AppleH11ANEInterface`) on iOS 27.0 build
+`24A437`. All H11 constants were derived by matching the 24A437 `iPhone14,3` kernelcache
+against the validated H16 kext; they have **not** been run on A15 hardware yet. See
+[Supported targets](#supported-targets) and the H11 caveats in
+[docs/EXPLOITATION.md](docs/EXPLOITATION.md#7-the-libkrw-backend).
 
 Concretely:
 
@@ -71,11 +79,14 @@ not include the Terminus `terminus/` sources or profile tooling. See
 
 ---
 
-## Supported target
+## Supported targets
+
+`libkrw.m` selects a profile at runtime from `hw.machine` + `kern.osversion`; unknown
+devices fail closed with `-30`, and a known device on an unmapped build fails with `-31`.
 
 | | |
 |---|---|
-| **Device** | iPhone 16e (`iPhone17,5`, arm64e, T8140) |
+| **Device** | iPhone 16e (`iPhone17,5`, arm64e, T8140) — **device-validated** |
 | **OS** | iOS 27.0 RC `24A435` (kernel `xnu-13432.2.10~2/RELEASE_ARM64_T8140`) |
 | **Kernelcache** | `81809bdf30bd19ef61fee53345621cb171a34c7dafcc7ab122cd5ff67e1ac672` (fileset) |
 | **ANE kext** | `com.apple.driver.AppleH16ANEInterface` `b951012f230a799cd6c415187d8ceaa29615398980b9a3c6a5c5670afd17d27b` |
@@ -83,9 +94,22 @@ not include the Terminus `terminus/` sources or profile tooling. See
 | **Bug status** | ANE plane-ID bug fixed in 27.3 beta 1 (`24C5037i`); CVE-2026-132412 fixed in 27.2 — both live on 24A435 |
 | **Primitive** | Data-only arbitrary 64-bit kernel read/write (RW zones only) |
 
-`isunsupported.swift` rejects any iOS 27 build other than `27.0.0` and any machine other
-than `iPhone17,5`; iOS 16–26 paths are upstream-only. There are no offsets for other
-builds, and the app will not guess them.
+### iPhone14,3 / H11 (static-only port)
+
+| | |
+|---|---|
+| **Device** | iPhone 14 Pro Max (`iPhone14,3`, arm64e, T8110) |
+| **OS** | iOS 27.0 build `24A437` **only** (H11 profile requires `kern.osversion == "24A437"`) |
+| **ANE kext** | `com.apple.driver.AppleH11ANEInterface` |
+| **Status** | **Static-analysis only; not yet executed on A15 hardware.** Function shapes, frame sizes and struct offsets match the H16 kext (79–94% byte match on matched functions; several helpers are instruction-identical), but `.hwx` template acceptance and runtime behavior are unverified. |
+| **Constants** | Target A `0xfffffff008993128`, Target B `0xfffffff007446227`, `g_ANEDriver` `0xfffffff00ae22c00`, `kernel_pmap` `0xfffffff00ad4cb90`, `gRegistryRoot` `0xfffffff00adb71e8`, `kernproc` `0xfffffff007c63108`, `allproc` `0xfffffff00ad74580`, sel0 LRs `0x89940ac` / `0x8a4b830` / `0x89a2fb0` / `0x89ca920` |
+| **Caveat** | The bundled `f2leak_tpl.hwx` / `leak23.hwx` templates are H16-built (`-t h17`); their acceptance by A15 ANE firmware is unverified. A wrong constant can panic the device. |
+
+`isunsupported.swift` rejects any iOS 27 build other than `27.0.0`, any machine other than
+`iPhone17,5` (any 27.0.0 build, original profile) or `iPhone14,3` (exact build `24A437`), and
+iOS 16–26 paths are upstream-only. There are no offsets for other builds, and the app will
+not guess them. The post-exploit features use the shared 27.0 `offsets.m` struct layout;
+they are validated on the H16 device only.
 
 ---
 
@@ -267,7 +291,7 @@ The write needs only a successful model load (no `sel0`). Narrower widths are so
 
 ### Arbitrary 64-bit kernel read
 
-The read is leakless. `sel0` (`0x8cbca8c`) → `sub_c1ba7c` → `sub_c37030(clone)`:
+The read is leakless. `sel0` (H16 `0xfffffff008cb4bbc`; H11 `0xfffffff0089ca564`) → `sub_c1ba7c` → `sub_c37030(clone)`:
 
 ```
 0x8c1c974   bl   0x8c37030
@@ -298,15 +322,18 @@ Calibration **must** use a mapped known target. Writing `V64 = 0` zeroed `resour
 and `ANE_ProgramPrepare` dereferences `resource+0xa0+0x70` with no null check
 (`0x8c204d8`, FAR `0x70`, ESR `0x96000006` — two panics). The working pair:
 
-* **Target B**: `0xfffffff0074475b8 + slide`, value `0x2e6d6f63006d6172` → `C = out80 −
+* **Target B** (H16): `0xfffffff0074475b8 + slide`, value `0x2e6d6f63006d6172` → `C = out80 −
   0x2e6d6f63006d6172` (`0x39400` on device, stable across two loads).
-* **Target A**: `0xfffffff008c1ba80 + slide`, expected `0xa9ba6ffcd503237f` → must match
+* **Target A** (H16): `0xfffffff008c1ba80 + slide`, expected `0xa9ba6ffcd503237f` → must match
   `out80 − C` before the context walk proceeds.
+* **H11 profile** (`iPhone14,3` / `24A437`, static-only): Target B `0xfffffff007446227 + slide`
+  and Target A `0xfffffff008993128 + slide`, with the same expected values; `C` is computed
+  per boot exactly as on H16.
 
 ### Pinning KASLR — CVE-2026-132412 as the slide oracle
 
 Every per-boot value (slide, `C`, task/proc, `proc_ro`, `ucred`, `vm_map`, `pmap`) is
-computed on device; only static 24A435 addresses are compiled in. The slide comes from
+computed on device; only per-profile static addresses are compiled in. The slide comes from
 **CVE-2026-132412**, the `AppleFSCompressionTypeZlib` / decmpfs uninitialized-page leak
 (fixed in 27.2; the decmpfs `Stored` chunk path, sometimes grouped with LZFSE-class
 compressed-file leaks):
@@ -402,7 +429,7 @@ The full reference is in [docs/LIBKRW_API.md](docs/LIBKRW_API.md). In short:
 | `kwrite64(addr, val)` | arbitrary 64-bit kernel write via the 23-op `leak23.hwx` model (saved `x20 = T`, `x21 = V`) |
 | `kwrite32/16/8` | software RMW: `kread64` aligned word, splice, `kwrite64` |
 | `kwrite_buf(addr, buf, len)` | aligned 8-byte writes composed to cover unaligned ranges |
-| `kslide()` / `kbase()` / `ksym(name)` | pinned slide, `0xfffffff007004000 + slide`, small 24A435 symbol table (`g_ANEDriver`, `allproc`, `kernproc`, `kernel_pmap`, `targetA/B`, sel0 LRs, ...) |
+| `kslide()` / `kbase()` / `ksym(name)` | pinned slide, `0xfffffff007004000 + slide`, per-profile symbol table (`g_ANEDriver`, `allproc`, `kernproc`, `kernel_pmap`, `targetA/B`, sel0 LRs, vtables, ...) |
 | `krw_is_kptr(v)` / `krw_is_mapped(va)` | canonical kernel pointer check / conservative validity check |
 | `krw_va_to_pa` | disabled (returns -1) |
 | `krw_set_verbose(v)` / `krw_set_auto_unload(v)` / `krw_load_count()` | diagnostics and model unload control |
@@ -705,6 +732,10 @@ All on the 24A435 device (`iPhone17,5`); panics are counted from `systemCrashLog
 | `run_62d_primtest.log` | — | slide pin failed after 512 loops (`-7`), `ds_run` retry loop exhausted 8 attempts in that build; no new panic — motivates reboot/relaunch recovery and 10-attempt retry |
 | `run_primtest1.log` | `0x38048000` | namecache device dump: `rootvnode+0x30`, `nc_dvp=+0x48`, `nc_vp=+0x50` (0 = negative), `nc_name=+0x60` |
 
+**The iPhone14,3 / H11 profile has no device receipts yet**: its constants are derived from
+static analysis of the 24A437 `iPhone14,3` kernelcache and it should be treated as
+experimental until validated on A15 hardware.
+
 Panic history that shaped the guards: panics 25/26 (SBX duplicate-bucket list corruption),
 panic 42 (`thread_ro` RO-zone write), panics from `V64=0` kread calibration (FAR `0x70`),
 early libkrw panics 17–20 (PAC top-byte misclassification, model-key collisions, benign
@@ -724,7 +755,7 @@ lara/
     f2leak_tpl.hwx              21-op read model template (294,912 B)
     leak23.hwx                  23-op write model template (294,912 B)
     darksword.h/.m              lara ds_* wrappers over libkrw
-    offsets.h/.m                27.0 24A435 offsets (vm_map, namecache, proc_ro, thread/task)
+    offsets.h/.m                27.0 offsets (vm_map, namecache, proc_ro, thread/task); H16 device-validated, shared with H11 static profile
     pe/sbx.m                    SBX escape Option B (single-node relink)
     pe/vfs.m                    VFS init, overwrite, namecache listdir
     pe/vnode.m                  vnode helpers (skip negative namecache entries)
@@ -769,8 +800,8 @@ Excluded from this fork: prebuilt `*.ipa` / `*.ipa.zip`, `build/`, `__pycache__/
 ## Disclaimer & authorized research
 
 This is **AI-generated security research** for coordinated disclosure. It targets only the
-project owner's own iPhone 16e (`iPhone17,5`, iOS 27.0 RC `24A435`) and Apple's publicly
-shipped firmware. The code is a data-only kernel read/write port; it does not implement
+project owner's own iPhone 16e (`iPhone17,5`, iOS 27.0 RC `24A435`) and iPhone 14 Pro Max
+(`iPhone14,3`, iOS 27.0 `24A437`), plus Apple's publicly shipped firmware. The code is a data-only kernel read/write port; it does not implement
 RO/SPTM writes, kcall, or persistence, and the guarded paths return errors or log only.
 
 Do not run this on any device you do not own or lack explicit authorization to test. The
