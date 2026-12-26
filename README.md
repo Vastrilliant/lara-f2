@@ -402,7 +402,7 @@ is independent of lara's original DarkSword path:
 * **Context walk**: `P = kread64(g_ANEDriver)` (`0xfffffff00b8b4380 + slide`), buckets at
   `P+0x798`, count `P+0x7a0`, lock `P+0x7c8`; bucket node → `cc = kread64(node+0x18)`;
   match `cc+0xe8` low32 == `getpid()`; `task = kread64(cc+0xe0)`, `proc = task − 0x768`;
-  verify `proc+0x60` pid and `task+0x6c8 & 1`; `proc+0x18 → proc_ro` (`proc_ro+0x00 ==
+  verify `proc+0x60` pid and `task+t_flags & 1` (profile: H16 `0x6c8`, H11 `0x6b0`); `proc+0x18 → proc_ro` (`proc_ro+0x00 ==
   proc`, `+0x08 == task`, `+0x30 → ucred`, `ucred+0x18/+0x1c == geteuid()/getuid()`);
   `task+0x28 → vm_map`, `vm_map+0x58 → pmap`; `kernel_pmap` at `0xfffffff00b774990 + slide`.
 * **PAC**: always 39-bit sign extension (`v = raw & 0x7fffffffff; if (v &
