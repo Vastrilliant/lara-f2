@@ -1,0 +1,54 @@
+# codemagic.yaml — CI build for lara (unsigned, ldid-pseudo-signed IPA).
+#
+# Mirrors the GitHub Actions build (.github/workflows/build.yml) but:
+#   * only uploads the IPA as a build artifact — zipped up first
+#   * has no publishing section, so nothing is released (no App Store,
+#     no GitHub Release, no external upload); the artifact lives only
+#     in the Codemagic build's artifact tab for download
+#
+# The pipeline is fully self-contained: scripts/build_ipa.sh builds
+# unsigned (CODE_SIGNING_ALLOWED=NO) and pseudo-signs with ldid
+# (Config/lara.entitlements), so no signing certificates or provisioning
+# profiles have to be configured in Codemagic.
+#
+# Setup: add this repository at codemagic.io/apps and select
+# "codemagic.yaml" as the workflow configuration source. Manual builds
+# from the Codemagic UI are always available; add "pull_request" to
+# triggering.events if PR builds are wanted too.
+
+workflows:
+  lara-ipa:
+    name: lara (unsigned IPA artifact)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+
+    environment:
+      xcode: latest
+
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+
+    scripts:
+      - name: Show Xcode version
+        script: xcodebuild -version
+
+      - name: Install ldid
+        script: brew install ldid
+
+      - name: Build unsigned IPA
+        script: ./scripts/build_ipa.sh
+
+      - name: Zip IPA for artifact upload
+        script: |
+          cd build
+          zip -q lara-ipa.zip lara.ipa
+          shasum -a 256 lara.ipa
+          unzip -l lara-ipa.zip
+
+    artifacts:
+      # Zipped build/lara.ipa — the only artifact this workflow uploads.
+      - build/lara-ipa.zip
